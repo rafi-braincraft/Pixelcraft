@@ -64,11 +64,11 @@ nonisolated enum LayerBaker {
         let box = CGRect(x: 0, y: 0, width: W, height: H)
         var img = CIImage(cgImage: base)
 
-        if layer.cornerRadius > 0 {
+        if layer.cornerRadius > 0 || layer.frameShape != nil {
             let r = min(layer.cornerRadius, 0.5) * short
             let mask = ContentDrawing.renderer(box.size).image { _ in
                 UIColor.white.setFill()
-                UIBezierPath(roundedRect: box, cornerRadius: r).fill()
+                (layer.frameShape.map { ContentDrawing.path(.plain($0), in: box) } ?? UIBezierPath(roundedRect: box, cornerRadius: r)).fill()
             }
             if let m = mask.cgImage {
                 img = img.applyingFilter("CIBlendWithAlphaMask", parameters: [
@@ -128,7 +128,7 @@ nonisolated enum LayerBaker {
                 UIImage(cgImage: cg).draw(at: .zero)
                 let rect = CGRect(x: pad + bw / 2, y: pad + bw / 2, width: W - bw, height: H - bw)
                 let path = layer.shapeKind.map { ContentDrawing.path(ShapeSpec(kind: $0, points: layer.shapePoints, randomness: layer.shapeRandomness, seed: layer.shapeSeed), in: rect) }
-                    ?? UIBezierPath(roundedRect: rect, cornerRadius: max(r - bw / 2, 0))
+                    ?? layer.frameShape.map { ContentDrawing.path(.plain($0), in: rect) } ?? UIBezierPath(roundedRect: rect, cornerRadius: max(r - bw / 2, 0))
                 path.lineWidth = bw
                 layer.border.color.uiColor.setStroke()
                 path.stroke()

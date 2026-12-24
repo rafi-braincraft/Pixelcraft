@@ -137,7 +137,16 @@ private struct LayerPicture: View {
     }
 }
 
-/// Selection frame, handles, guides, grid and slide edges.
+private extension Layer {
+    /// Where the button for an own photo sits on screen: in the upper right corner of a sample picture, or in its middle if it is small.
+    func badge(origin: CGPoint, scale: Double, canvas: CGSize) -> CGPoint {
+        let w = size.width * scale, h = size.height * scale, dx = w < 84 ? 0 : w / 2 - 24, dy = h < 84 ? 0 : 24 - h / 2, c = cos(rotation), s = sin(rotation)
+        let x = center.x * scale + dx * c - dy * s, y = center.y * scale + dx * s + dy * c
+        return CGPoint(x: origin.x + min(max(x, 22), canvas.width - 22), y: origin.y + min(max(y, 22), canvas.height - 22))
+    }
+}
+
+/// Selection frame, handles, guides, grid, slide edges and the buttons for own photos.
 private struct CanvasMarks: View {
     let model: EditorModel
     let origin: CGPoint, scale: Double, size: CGSize
@@ -170,6 +179,11 @@ private struct CanvasMarks: View {
                 }
             }
             .stroke(.pink, lineWidth: 1.2).offset(x: origin.x, y: origin.y)
+            ForEach(model.project.layers.filter { $0.isSample && !$0.hidden && !$0.locked }) { l in
+                Image(systemName: "photo.badge.plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).frame(width: 32, height: 32)
+                    .background(.black.opacity(0.5), in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.2) }
+                    .position(l.badge(origin: origin, scale: scale, canvas: size))
+            }
             if let l = model.selected, !l.hidden {
                 let w = l.size.width * scale, h = l.size.height * scale
                 ZStack {
@@ -259,9 +273,11 @@ private struct TouchSurface: UIViewRepresentable {
             guard let v = view else { return }
             let p = g.location(in: g.view), m = v.model
             if let l = m.selected, !l.locked, near(p, screen(l, 0, 0, v)) { m.delete(); return }
+            let whole = CGSize(width: m.project.width * v.scale, height: m.project.height * v.scale)
+            if let l = m.project.layers.last(where: { $0.isSample && !$0.hidden && !$0.locked && near(p, $0.badge(origin: v.origin, scale: v.scale, canvas: whole), 23) }) { v.fill(l.id); return }
             let hit = layer(at: p, v)
             if let hit, let l = m.project.layer(hit) {
-                if l.replaceable, l.imageAsset == TemplateLibrary.placeholderID { v.fill(hit); return }
+                if l.replaceable, l.imageAsset == TemplateLibrary.placeholderID || hit == m.selection && l.isSample { v.fill(hit); return }
                 if hit == m.selection, l.isText { v.editText(hit); return }
             }
             m.selection = hit

@@ -25,7 +25,8 @@ struct PanelHost: View {
     /// Short panels leave more room for the picture.
     private var height: Double {
         switch panel {
-        case .opacity, .corners: 64
+        case .opacity: 64
+        case .corners: model.selected?.isImage != true ? 64 : model.selected?.frameShape == nil ? 118 : 72
         case .blend: 60
         case .border, .blur, .qr: 150
         case .reflection, .outline, .filter: 176
@@ -163,7 +164,7 @@ private struct AddPanel: View {
                         tile("Photo", "photo", pickPhoto)
                         tile("Text", "textformat") { model.addText() }
                         tile("QR code", "qrcode") { asking = true }
-                        ForEach(ShapeSpec.Kind.allCases, id: \.self) { k in tile(k.rawValue, ["Square": "square.fill", "Circle": "circle.fill", "Blob": "cloud.fill", "Star": "star.fill", "Heart": "heart.fill"][k.rawValue] ?? "square.fill") { model.addShape(k) } }
+                        ForEach(ShapeSpec.Kind.allCases, id: \.self) { k in Button { model.addShape(k) } label: { face(k.rawValue) { ShapeIcon(kind: k) } }.buttonStyle(.plain) }
                     }
                 }
             case 1: grid(Self.emoji) { e in Button { model.addSticker(e) } label: { Text(e).font(.system(size: 34)).frame(width: 50, height: 50) }.buttonStyle(.plain) }
@@ -179,10 +180,11 @@ private struct AddPanel: View {
     }
 
     private func tile(_ title: String, _ symbol: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) {
-            VStack(spacing: 8) { Image(systemName: symbol).font(.title3).frame(height: 24); Text(title).font(.caption.weight(.medium)) }
-                .frame(maxWidth: .infinity, minHeight: 74).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }.buttonStyle(.plain)
+        Button(action: act) { face(title) { Image(systemName: symbol).font(.title3) } }.buttonStyle(.plain)
+    }
+    private func face<V: View>(_ title: String, @ViewBuilder _ icon: () -> V) -> some View {
+        VStack(spacing: 8) { icon().frame(height: 24); Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8) }
+            .frame(maxWidth: .infinity, minHeight: 74).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
     private func grid<V: View>(_ items: [String], @ViewBuilder _ cell: @escaping (String) -> V) -> some View {
         ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: 50), spacing: 6)], spacing: 6) { ForEach(items, id: \.self) { cell($0) } }.padding(.horizontal, 14).padding(.bottom, 12) }
@@ -449,17 +451,54 @@ private struct ColorPanel: View {
     private func set(_ s: ShapeSpec, _ f: Fill) { model.edit("sf") { var n = s; n.fill = f; $0.content = .shape(n) } }
 }
 
+/// A shape as it will look on the canvas.
+private struct ShapeIcon: View {
+    let kind: ShapeSpec.Kind
+    var side = 24.0
+    var body: some View {
+        var s = ShapeSpec.plain(kind)
+        // Fewer pieces than on the canvas, or they would be too small to see.
+        if [.stripes, .dots, .checks, .confetti].contains(kind) { s.points = 4 }
+        return Path(ContentDrawing.path(s, in: CGRect(x: 0, y: 0, width: side, height: side)).cgPath)
+            .fill(style: FillStyle(eoFill: kind == .ring)).frame(width: side, height: side)
+    }
+}
+
+/// Shapes in one line, to choose one.
+private struct ShapeLine: View {
+    let items: [ShapeSpec.Kind], on: ShapeSpec.Kind?
+    /// Shown first when there may be none.
+    var none: String?
+    let act: (ShapeSpec.Kind?) -> Void
+    var body: some View {
+        ScrollViewReader { r in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if let none { cell(on == nil, none) { act(nil) } icon: { Image(systemName: "slash.circle").font(.title3) } }
+                    ForEach(items, id: \.self) { k in cell(on == k, k.rawValue) { act(k) } icon: { ShapeIcon(kind: k) }.id(k) }
+                }.padding(.horizontal, 16)
+            }.onAppear { if let on { r.scrollTo(on, anchor: .center) } }
+        }
+    }
+    private func cell<V: View>(_ chosen: Bool, _ name: String, _ act: @escaping () -> Void, @ViewBuilder icon: () -> V) -> some View {
+        Button(action: act) { icon().frame(width: 48, height: 44).background(chosen ? Color.accentColor : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous)).foregroundStyle(chosen ? .white : .primary) }
+            .buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
 private struct ShapePanel: View {
     let model: EditorModel
     var body: some View {
         if case .shape(let s) = model.selected?.content {
             VStack(alignment: .leading, spacing: 12) {
-                ChipLine(items: ShapeSpec.Kind.allCases, title: \.rawValue, on: { $0 == s.kind }) { k in set { $0.kind = k } }
+                ShapeLine(items: ShapeSpec.Kind.allCases, on: s.kind) { k in if let k { set { $0.kind = k } } }
                 Group {
-                    if s.kind == .blob || s.kind == .star { LabeledSlider(title: "Points", value: Binding(get: { Double(s.points) }, set: { v in set("pt") { $0.points = Int(v.rounded()) } }), range: 3...16, format: { "\(Int($0))" }, onEditingChanged: { if !$0 { model.endStep() } }) }
-                    if s.kind == .blob {
-                        LabeledSlider(title: "Wobble", value: Binding(get: { s.randomness }, set: { v in set("rn") { $0.randomness = v } }), range: 0...0.8, onEditingChanged: { if !$0 { model.endStep() } })
-                        Button { set { $0.seed = Int.random(in: 1...9999) } } label: { Label("Another blob", systemImage: "shuffle") }.buttonStyle(.bordered)
+                    if s.kind.countsPoints { LabeledSlider(title: "Points", value: Binding(get: { Double(s.points) }, set: { v in set("pt") { $0.points = Int(v.rounded()) } }), range: 3...16, format: { "\(Int($0))" }, onEditingChanged: { if !$0 { model.endStep() } }) }
+                    if s.kind.hasAmount {
+                        LabeledSlider(title: s.kind == .blob ? "Wobble" : s.kind == .dots ? "Size" : s.kind == .ring ? "Width" : "Depth", value: Binding(get: { s.randomness }, set: { v in set("rn") { $0.randomness = v } }), range: 0...0.8, onEditingChanged: { if !$0 { model.endStep() } })
+                    }
+                    if s.kind == .blob || s.kind == .confetti {
+                        Button { set { $0.seed = Int.random(in: 1...9999) } } label: { Label("Another one", systemImage: "shuffle") }.buttonStyle(.bordered)
                     }
                     Text("Drag the bars on the right and bottom edge to stretch it.").font(.footnote).foregroundStyle(.secondary)
                 }.padding(.horizontal, 16)
@@ -583,7 +622,11 @@ private struct SimplePanel: View {
                         SwatchRow(title: "Colour", selected: l.outline.color) { c in model.edit("oc") { $0.outline.color = c } }
                     }
                 }
-            case .corners: row(l, "Radius", \.cornerRadius, 0...0.5).padding(.horizontal, 16)
+            case .corners:
+                PanelScroll {
+                    if l.isImage { ShapeLine(items: ShapeSpec.Kind.frames, on: l.frameShape, none: "No shape") { k in model.edit { $0.frameShape = k } }.padding(.horizontal, -16) }
+                    if l.frameShape == nil { row(l, "Radius", \.cornerRadius, 0...0.5) }
+                }
             case .border:
                 PanelScroll {
                     Toggle("Border", isOn: Binding(get: { l.border.enabled }, set: { v in model.edit { $0.border.enabled = v } })).font(.subheadline)

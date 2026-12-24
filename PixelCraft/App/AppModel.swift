@@ -20,6 +20,8 @@ final class AppModel {
     var editor: EditorSession?
     private var pendingEditor: EditorSession?
     var showKeySheet = false
+    /// The template screen, while it is open.
+    var browse: TemplateBrowse?
 
     func open(_ tool: ToolID) {
         AppSettings.shared.noteToolUsed(tool.rawValue)

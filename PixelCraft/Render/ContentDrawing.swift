@@ -23,7 +23,8 @@ nonisolated enum ContentDrawing {
     static func attributed(_ spec: TextSpec, scale: Double, color: UIColor? = nil) -> NSAttributedString {
         let para = NSMutableParagraphStyle()
         para.alignment = spec.alignment.ns
-        para.lineSpacing = spec.lineSpacing * spec.fontSize * scale
+        // Below zero the lines move closer together than the font's own height.
+        if spec.lineSpacing < 0 { para.lineHeightMultiple = max(1 + spec.lineSpacing, 0.5) } else { para.lineSpacing = spec.lineSpacing * spec.fontSize * scale }
         let f = font(spec, size: spec.fontSize * scale)
         let text = spec.allCaps ? spec.text.uppercased() : spec.text
         return NSAttributedString(string: text.isEmpty ? " " : text, attributes: [
@@ -37,7 +38,7 @@ nonisolated enum ContentDrawing {
         let s = attributed(spec, scale: 1)
         let r = s.boundingRect(with: CGSize(width: 100_000, height: 100_000), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         let pad = padding(spec)
-        return CGSize(width: ceil(r.width) + pad * 2, height: ceil(r.height) + pad * 2)
+        return CGSize(width: ceil(r.width) + pad * 2 + ends(spec) * 2, height: ceil(r.height) + pad * 2)
     }
 
     static func padding(_ spec: TextSpec) -> Double {
@@ -48,55 +49,63 @@ nonisolated enum ContentDrawing {
         return p
     }
 
+    /// More room left and right of the words on a button.
+    static func ends(_ spec: TextSpec) -> Double { spec.background == nil ? 0 : spec.fontSize * 0.35 }
+
+    /// The words are set at canvas size and the drawing is scaled: fonts round their line heights, so that small text would otherwise be laid out differently from large text.
     static func text(_ spec: TextSpec, size px: CGSize, scale: Double) -> CGImage? {
-        let pad = padding(spec) * scale
-        // Room to spare: letters don't shrink quite evenly, and a line that misses the box by a hair would break or be left out altogether.
-        let extra = spec.fontSize * scale * 0.1, before = switch spec.alignment { case .left: 0.0; case .center: extra; case .right: extra * 2 }
-        let inner = CGRect(x: pad - before, y: pad, width: px.width - pad * 2 + extra * 2, height: px.height - pad * 2 + spec.fontSize * scale * 2)
+        let pad = padding(spec), side = pad + ends(spec), f = spec.fontSize, full = CGSize(width: px.width / scale, height: px.height / scale), all = CGRect(origin: .zero, size: full)
+        // Room to spare: a line that misses the box by a hair would break or be left out altogether.
+        let extra = f * 0.1, before = switch spec.alignment { case .left: 0.0; case .center: extra; case .right: extra * 2 }
+        let inner = CGRect(x: side - before, y: pad, width: full.width - side * 2 + extra * 2, height: full.height - pad * 2 + f * 2), options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
         let img = renderer(px).image { ctx in
             let cg = ctx.cgContext
+            cg.scaleBy(x: scale, y: scale)
             if let bg = spec.background {
-                let r = CGRect(origin: .zero, size: px).insetBy(dx: spec.fontSize * scale * 0.08, dy: spec.fontSize * scale * 0.08)
+                // The letters sit in the middle of the button: fonts leave more room above capitals than below them, or the other way round.
+                var one = spec; one.text = "H"
+                let u = font(spec, size: f), under = max(u.leading, 0) - u.descender, middle = (measure(one).height - pad - under - u.capHeight + full.height - pad - under) / 2, half = min(middle, full.height - middle) - f * 0.08
+                let r = CGRect(x: f * 0.08, y: middle - half, width: full.width - f * 0.16, height: half * 2)
                 cg.setFillColor(bg.cgColor)
-                cg.addPath(UIBezierPath(roundedRect: r, cornerRadius: min(r.height / 2, spec.fontSize * scale * 0.5)).cgPath)
+                cg.addPath(UIBezierPath(roundedRect: r, cornerRadius: min(r.height / 2, f * 0.85)).cgPath)
                 cg.fillPath()
             }
-            let base = attributed(spec, scale: scale)
+            let base = attributed(spec, scale: 1)
             if let stroke = spec.strokeColor {
                 // Outline behind the fill, so it doesn't eat into the letters.
                 let m = NSMutableAttributedString(attributedString: base)
                 m.addAttributes([.strokeColor: stroke.uiColor, .strokeWidth: spec.strokeWidth * 200,
                                  .foregroundColor: stroke.uiColor], range: NSRange(location: 0, length: m.length))
                 cg.saveGState()
-                m.draw(with: inner, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                m.draw(with: inner, options: options, context: nil)
                 cg.restoreGState()
             }
             if let glow = spec.glow {
-                cg.setShadow(offset: .zero, blur: spec.fontSize * scale * 0.35, color: glow.cgColor)
+                // Shadows are measured in pixels, whatever the scale is.
+                cg.setShadow(offset: .zero, blur: f * scale * 0.35, color: glow.cgColor)
             }
             if let gradient = spec.gradient {
                 // Draw the text as a mask, then fill the gradient through it.
                 let maskImg = renderer(px).image { c in
+                    c.cgContext.scaleBy(x: scale, y: scale)
                     UIColor.black.setFill()
-                    c.fill(CGRect(origin: .zero, size: px))
-                    attributed(spec, scale: scale, color: .white).draw(with: inner, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                    c.fill(all)
+                    attributed(spec, scale: 1, color: .white).draw(with: inner, options: options, context: nil)
                 }
                 if let rgb = maskImg.cgImage, let mask = grayscale(rgb) {
-                    if spec.glow != nil {
-                        base.draw(with: inner, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-                    }
+                    if spec.glow != nil { base.draw(with: inner, options: options, context: nil) }
                     cg.saveGState()
                     cg.setShadow(offset: .zero, blur: 0, color: nil)
-                    cg.translateBy(x: 0, y: px.height)
+                    cg.translateBy(x: 0, y: full.height)
                     cg.scaleBy(x: 1, y: -1)
-                    cg.clip(to: CGRect(origin: .zero, size: px), mask: mask)
-                    cg.translateBy(x: 0, y: px.height)
+                    cg.clip(to: all, mask: mask)
+                    cg.translateBy(x: 0, y: full.height)
                     cg.scaleBy(x: 1, y: -1)
-                    drawGradient(gradient, in: CGRect(origin: .zero, size: px), cg)
+                    drawGradient(gradient, in: all, cg)
                     cg.restoreGState()
                 }
             } else {
-                base.draw(with: inner, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                base.draw(with: inner, options: options, context: nil)
             }
         }
         return img.cgImage
@@ -140,36 +149,6 @@ nonisolated enum ContentDrawing {
     }
 
     // MARK: Shapes
-
-    static func path(_ spec: ShapeSpec, in rect: CGRect) -> UIBezierPath {
-        switch spec.kind {
-        case .rectangle: return UIBezierPath(rect: rect)
-        case .circle: return UIBezierPath(ovalIn: rect)
-        case .blob: return blob(points: spec.points, randomness: spec.randomness, seed: spec.seed, in: rect)
-        case .star:
-            let p = UIBezierPath()
-            let c = CGPoint(x: rect.midX, y: rect.midY)
-            let ro = min(rect.width, rect.height) / 2, ri = ro * 0.45
-            for i in 0..<10 {
-                let a = -Double.pi / 2 + Double(i) * .pi / 5
-                let r = i.isMultiple(of: 2) ? ro : ri
-                let pt = CGPoint(x: c.x + cos(a) * r * rect.width / (2 * ro), y: c.y + sin(a) * r * rect.height / (2 * ro))
-                i == 0 ? p.move(to: pt) : p.addLine(to: pt)
-            }
-            p.close()
-            return p
-        case .heart:
-            let p = UIBezierPath()
-            let w = rect.width, h = rect.height, x = rect.minX, y = rect.minY
-            p.move(to: CGPoint(x: x + w * 0.5, y: y + h * 0.95))
-            p.addCurve(to: CGPoint(x: x, y: y + h * 0.32), controlPoint1: CGPoint(x: x + w * 0.2, y: y + h * 0.75), controlPoint2: CGPoint(x: x, y: y + h * 0.55))
-            p.addCurve(to: CGPoint(x: x + w * 0.5, y: y + h * 0.18), controlPoint1: CGPoint(x: x, y: y + h * 0.02), controlPoint2: CGPoint(x: x + w * 0.4, y: y))
-            p.addCurve(to: CGPoint(x: x + w, y: y + h * 0.32), controlPoint1: CGPoint(x: x + w * 0.6, y: y), controlPoint2: CGPoint(x: x + w, y: y + h * 0.02))
-            p.addCurve(to: CGPoint(x: x + w * 0.5, y: y + h * 0.95), controlPoint1: CGPoint(x: x + w, y: y + h * 0.55), controlPoint2: CGPoint(x: x + w * 0.8, y: y + h * 0.75))
-            p.close()
-            return p
-        }
-    }
 
     /// Smooth organic blob through `points` jittered points (Catmull-Rom to Bezier).
     static func blob(points n: Int, randomness: Double, seed: Int, in rect: CGRect) -> UIBezierPath {

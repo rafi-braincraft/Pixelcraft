@@ -24,6 +24,9 @@ nonisolated enum AssetStore {
         return c
     }()
 
+    /// Pictures of the templates. They are drawn, not stored, and have a small cache of their own so that they never push out photos.
+    nonisolated(unsafe) private static let drawn: NSCache<NSString, CGImage> = { let c = NSCache<NSString, CGImage>(); c.totalCostLimit = 60 * 1024 * 1024; return c }()
+
     static func url(_ id: String) -> URL { Dirs.assets.appendingPathComponent(id) }
 
     /// Saves an image; photos without transparency are stored as high-quality JPEG.
@@ -40,6 +43,12 @@ nonisolated enum AssetStore {
     }
 
     static func load(_ id: String) -> CGImage? {
+        if TemplateArt.isArt(id) {
+            if let c = drawn.object(forKey: id as NSString) { return c }
+            guard let img = TemplateArt.picture(id) else { return nil }
+            drawn.setObject(img, forKey: id as NSString, cost: img.bytesPerRow * img.height)
+            return img
+        }
         if let c = cache.object(forKey: id as NSString) { return c }
         guard let data = try? Data(contentsOf: url(id)), let img = ImageKit.load(data, maxPixelSize: 8192) else { return nil }
         cache.setObject(img, forKey: id as NSString, cost: img.bytesPerRow * img.height)
@@ -55,7 +64,7 @@ nonisolated enum AssetStore {
         (try? FileManager.default.contentsOfDirectory(atPath: Dirs.assets.path)) ?? []
     }
 
-    static func clearMemory() { cache.removeAllObjects() }
+    static func clearMemory() { cache.removeAllObjects(); drawn.removeAllObjects() }
 }
 
 // MARK: - Projects
@@ -180,8 +189,8 @@ final class ProjectStore {
         for id in ids {
             guard let p = project(id) else { continue }
             let dir = dir(for: p)
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(id).json"))
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(id).jpg"))
+            // After any save that still waits, or that would bring the files back.
+            Self.disk.async { for kind in ["json", "jpg"] { try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(id).\(kind)")) } }
             projects.removeAll { $0.id == id }
             templates.removeAll { $0.id == id }
             thumbs[id] = nil
@@ -257,6 +266,7 @@ final class ProjectStore {
     /// Clears caches and temporary files; keeps all projects.
     func freeUpSpace() {
         AssetStore.clearMemory()
+        TemplatePictures.clear()
         thumbs.removeAll()
         let tmp = FileManager.default.temporaryDirectory
         for f in (try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? [] {

@@ -323,7 +323,7 @@ nonisolated struct TouchMap: Sendable {
         add(.text(s, center: middle), open: t == nil ? .textStyle : nil)
     }
     func addShape(_ kind: ShapeSpec.Kind) {
-        var s = ShapeSpec(kind: kind)
+        var s = ShapeSpec.plain(kind)
         s.fill = .color(RGBA(r: 0.98, g: 0.78, b: 0.3))
         add(.shape(s, center: middle, size: CGSize(width: short * 0.5, height: short * 0.5)), open: .shape)
     }
@@ -333,10 +333,14 @@ nonisolated struct TouchMap: Sendable {
 
     // MARK: Pictures in layers
 
+    /// The place of a template's cut-out thing, kept so that the user's own thing fills it too.
+    private struct Place { var center: CGPoint, size: CGSize, shown: CGSize, stands: Bool }
+    private var places: [UUID: Place] = [:]
+
     /// Puts another picture in an image layer. It keeps the layer's place and stays inside its box.
     func replace(_ id: UUID, with image: CGImage) async {
         guard let asset = await backgroundValue({ try? AssetStore.save(image) }) else { error = "This picture could not be saved on the device."; return }
-        let wasSlot = project.layer(id)?.replaceable == true
+        let old = project.layer(id), wasSlot = old?.replaceable == true && old?.fit == .fit
         edit(id) { l in
             l.content = .image(asset)
             l.crop = nil
@@ -346,6 +350,8 @@ nonisolated struct TouchMap: Sendable {
             }
         }
         selection = id
+        if wasSlot, let old, let now = project.layer(id) { places[id] = Place(center: old.center, size: old.size, shown: now.size, stands: old.isSample) }
+        // Frames are meant for whole photos.
         if wasSlot, !ImageKit.isCutout(image) { offerCutout = id }
     }
 
@@ -355,19 +361,29 @@ nonisolated struct TouchMap: Sendable {
         return await backgroundValue { AssetStore.load(asset).map { LayerBaker.cropped($0, l.crop) } }
     }
 
-    /// Lifts the subject of the layer's picture and shrinks the layer to it.
+    /// Lifts the subject of the layer's picture and shrinks the layer to it. In a frame the subject stays where it is.
     func cutOut(_ id: UUID) async {
-        guard let image = await source(id) else { return }
+        guard let image = await source(id), let layer = project.layer(id) else { return }
+        let framed = layer.fit == .fill, place = places[id].flatMap { $0.center == layer.center && $0.shown == layer.size ? $0 : nil }
         busy = "Cutting out"
         defer { busy = nil }
         do {
             let (cut, box, ends) = try await inBackground { () -> (CGImage, CGRect, Edge.Set) in
                 let c = try OnDeviceAI.removeBackground(image)
                 guard let r = ImageKit.opaqueBounds(c), let t = c.cropping(to: r) else { throw AppError("Nothing in this picture stands out enough to cut out.") }
+                if framed { return (c, CGRect(x: 0, y: 0, width: 1, height: 1), []) }
                 return (t, CGRect(x: r.minX / Double(c.width), y: r.minY / Double(c.height), width: r.width / Double(c.width), height: r.height / Double(c.height)), ProductBuilder.cutSides(c, r))
             }
             // What the photo cut off below, like a portrait, stands on nothing that could catch its shadow.
-            try use(cut, in: id, box: box) { if ends.contains(.bottom), $0.shadow.mode == .soft3D { $0.shadow.mode = .none } }
+            try use(cut, in: id, box: box) { l in
+                if ends.contains(.bottom), l.shadow.mode == .soft3D { l.shadow.mode = .none }
+                guard let place else { return }
+                let s = min(place.size.width / l.size.width, place.size.height / l.size.height)
+                l.size = CGSize(width: l.size.width * s, height: l.size.height * s)
+                // Things stand on the lower edge of their place.
+                let down = place.stands ? (place.size.height - l.size.height) / 2 : 0
+                l.center = CGPoint(x: place.center.x - down * sin(l.rotation), y: place.center.y + down * cos(l.rotation))
+            }
             Haptics.success()
         } catch { self.error = error.localizedDescription }
     }
@@ -380,7 +396,7 @@ nonisolated struct TouchMap: Sendable {
             l.center.x += dx * cos(l.rotation) - dy * sin(l.rotation)
             l.center.y += dx * sin(l.rotation) + dy * cos(l.rotation)
             l.size = CGSize(width: old.width * box.width, height: old.height * box.height)
-            if box.width == 1, box.height == 1 {
+            if box.width == 1, box.height == 1, l.fit == .fit {
                 // A tool can change the shape of a picture. The longer side keeps its length.
                 let s = max(old.width, old.height) / Double(max(image.width, image.height))
                 l.size = CGSize(width: Double(image.width) * s, height: Double(image.height) * s)

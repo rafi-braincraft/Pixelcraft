@@ -26,7 +26,10 @@ enum Check {
             while !Task.isCancelled { print(String(format: "%.1f s  uses %d MB, %d MB left, %d editors", ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 1000), used(), os_proc_available_memory() / 1_048_576, made)); fflush(stdout); try? await Task.sleep(for: .seconds(0.5)) }
         }
         print("folder", URL.documentsDirectory.path)
+        // What a tour opens is saved like any design. It goes again at the end, with the projects named in `-tidy id,id`.
+        let mine = Set(ProjectStore.shared.projects.map(\.id)), old = (value("tidy") ?? "").split(separator: ",").compactMap { UUID(uuidString: String($0)) }
         Task {
+            var opened = Set<UUID>()
             if value("pad") != nil { try? await Task.sleep(for: .seconds(0.5)); widen() }
             for stop in tour.split(separator: ",").map(String.init) {
                 print("stop", stop); fflush(stdout)
@@ -34,10 +37,14 @@ enum Check {
                 if stop.hasPrefix("make:") { await make(String(stop.dropFirst(5)), folder); continue }
                 open(stop, app)
                 try? await Task.sleep(for: .seconds(wait))
+                if let v = value("scroll").flatMap(Double.init) { await scroll(v) }
                 picture()?.write(to: folder.appending(path: stop.replacingOccurrences(of: ":", with: "-") + ".jpg"))
-                app.activeTool = nil; app.editor = nil
+                if let e = app.editor { opened.insert(e.project.id) }
+                app.activeTool = nil; app.editor = nil; app.browse = nil
                 try? await Task.sleep(for: .seconds(0.8))
             }
+            ProjectStore.shared.deletePermanently(opened.subtracting(mine) + old)
+            log("\(ProjectStore.shared.projects.count) projects left, \(mine.count) before")
             Data("done".utf8).write(to: folder.appending(path: "done"))
         }
     }
@@ -73,9 +80,9 @@ enum Check {
         return true
     }
 
-    /// `make:shadow|pin|circle|collage|templates` puts many results of one function on one sheet, for every photo.
+    /// `make:shadow|pin|circle|collage|templates|designs` puts many results of one function on one sheet, for every photo.
     private static func sheet(_ what: String, _ folder: URL) async -> Bool {
-        guard ["shadow", "pin", "circle", "collage", "templates"].contains(what) else { return false }
+        guard ["shadow", "pin", "circle", "collage", "templates", "designs"].contains(what) else { return false }
         for (n, i) in photos.enumerated() where what != "collage" || n == 0 {
             let began = Date()
             do {
@@ -105,6 +112,13 @@ enum Check {
                     }
                 case "collage":
                     for (k, cells) in CollageGrid.layouts(photos.count).enumerated() { await add(try CollageGrid.project(photos, cells: cells, canvas: CGSize(width: 1080, height: k % 2 == 0 ? 1080 : 1350), gap: 0.02, corner: k % 3 == 0 ? 0 : 0.08, background: .color(.white))) }
+                case "designs":
+                    // A photo of the user in every 40th design, each opened like in the app.
+                    for d in stride(from: 0, to: Briefs.designs.count, by: 40).map({ Briefs.designs[$0] }) {
+                        let m = EditorModel(EditorSession(project: d.project().fresh()))
+                        for l in m.project.layers where l.replaceable { await m.replace(l.id, with: i); if m.offerCutout != nil { await m.cutOut(l.id) } }
+                        await add(m.project)
+                    }
                 default:
                     for t in TemplateLibrary.shared {
                         let m = EditorModel(EditorSession(project: t.fresh()))
@@ -117,6 +131,18 @@ enum Check {
             } catch { log("failed to make \(what) \(n): \(error.localizedDescription)") }
         }
         return true
+    }
+    /// `make:gallery` draws the list pictures of all designs, to time them.
+    private static func gallery(_ folder: URL) async {
+        TemplatePictures.clear()
+        let all = Briefs.designs, began = Date()
+        let made = await withTaskGroup(of: Bool.self) { g in for d in all { g.addTask { await TemplatePictures.picture(d) != nil } }; return await g.reduce(0) { $0 + ($1 ? 1 : 0) } }
+        log(String(format: "gallery: %d of %d in %.1f s", made, all.count, Date().timeIntervalSince(began)))
+        let missing = Mood.allFonts.filter { UIFont(name: $0, size: 12) == nil }
+        log("fonts missing: \(missing.sorted())")
+        var some: [CGImage] = []
+        for n in stride(from: 0, to: all.count, by: 25) { if let i = await TemplatePictures.picture(all[n])?.cgImage { some.append(i) } }
+        (tiled(some).flatMap { ImageKit.jpegData($0, quality: 0.85) } ?? Data()).write(to: folder.appending(path: "gallery.jpg"))
     }
     /// Pictures side by side, four in a row.
     private static func tiled(_ all: [CGImage]) -> CGImage? {
@@ -134,21 +160,41 @@ enum Check {
     private static func make(_ what: String, _ folder: URL) async {
         if await still(what, folder) { return }
         if await sheet(what, folder) { return }
+        if what == "gallery" { return await gallery(folder) }
         let began = Date()
         do {
             let u: URL
             switch what {
-            case "design":
-                guard let p = TemplateLibrary.shared.map({ $0.fresh() }).first(where: \.isAnimated) else { throw AppError("no moving template") }
+            case _ where what.hasPrefix("design"):
+                // `design:Sale_Weekend Sale_1` for a certain one, otherwise the first that moves.
+                let id = what.dropFirst(7).replacingOccurrences(of: "_", with: "/")
+                guard let p = id.isEmpty ? TemplateLibrary.shared.map({ $0.fresh() }).first(where: \.isAnimated) : Briefs.designs.first(where: { $0.id == id })?.project().fresh() else { throw AppError("no such template") }
                 u = try await CanvasRenderer.exportVideo(p)
             case "reel": u = try await ReelMaker(template: ReelTemplate.all[0], clips: photos.map { .photo($0) } + (video.map { [.video($0, VideoInfo(duration: 2))] } ?? []), title: "NEW IN", ending: "Shop now").render { _ in }
             case "motion": let i = photos[0], m = try await inBackground { try PhotoMotion.split(i) }; u = try await m.render(.orbit, seconds: 3, depth: 0.6, size: CGSize(width: 1080, height: 1920)) { _ in }
             case "upscale": u = try await VideoUpscale.run(video!, long: 2560) { _ in }
             default: u = try await VideoKit.export(video!, from: 0.3, to: 1.3) { _ in }
             }
-            try? FileManager.default.moveItem(at: u, to: folder.appending(path: what + ".mp4"))
+            try? FileManager.default.moveItem(at: u, to: folder.appending(path: what.replacingOccurrences(of: ":", with: "-") + ".mp4"))
             log(String(format: "made %@ in %.1f s", what, Date().timeIntervalSince(began)))
         } catch { log("failed to make \(what): \(error.localizedDescription)") }
+    }
+
+    /// `-scroll 3000` moves the longest list of every stop that many points a second for six seconds and counts late screen refreshes.
+    private static func scroll(_ speed: Double) async {
+        func lists(_ v: UIView) -> [UIScrollView] { (v as? UIScrollView).map { [$0] } ?? [] + v.subviews.flatMap(lists) }
+        guard let w = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow, let l = lists(w).max(by: { $0.contentSize.height < $1.contentSize.height }) else { return }
+        final class Clock: NSObject {
+            let step: (Double) -> Void; var last = 0.0, gaps: [Double] = []
+            init(_ s: @escaping (Double) -> Void) { step = s }
+            @objc func tick(_ d: CADisplayLink) { if last > 0 { gaps.append(d.timestamp - last) }; last = d.timestamp; step(d.timestamp) }
+        }
+        let from = l.contentOffset.y, began = CACurrentMediaTime()
+        let c = Clock { t in l.contentOffset.y = min(from + max(t - began, 0) * speed, max(l.contentSize.height - l.bounds.height, from)) }, d = CADisplayLink(target: c, selector: #selector(Clock.tick))
+        d.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120); d.add(to: .main, forMode: .common)
+        try? await Task.sleep(for: .seconds(6)); d.invalidate()
+        let all = c.gaps.reduce(0, +), late = c.gaps.filter { $0 > 0.0125 }
+        log(String(format: "scrolled %.0f of %.0f points: %.0f a second, %d of %d late, longest %.0f ms", l.contentOffset.y - from, l.contentSize.height, Double(c.gaps.count) / max(all, 0.001), late.count, c.gaps.count, (c.gaps.max() ?? 0) * 1000))
     }
 
     /// Counts how often SwiftUI makes an editor.
@@ -175,8 +221,11 @@ enum Check {
             guard let i = photos.first else { return }
             app.editor = AppModel.project(with: i, name: "Check", panel: EditorPanel(rawValue: name))
         case "template":
-            guard let p = TemplateLibrary.shared.first(where: { $0.name == name })?.fresh() else { return }
+            // Built-in designs are "Category/Name/0", and "/" can't be in the name of a picture.
+            guard let p = TemplateLibrary.shared.first(where: { $0.name == name })?.fresh() ?? Briefs.designs.first(where: { $0.id.replacingOccurrences(of: "/", with: "_") == name })?.project().fresh() else { return print("no template", name) }
             app.editor = EditorSession(project: p)
+        // `templates`, `templates:Sale`, `templates:?coffee`
+        case "templates": app.tab = .home; app.browse = name.hasPrefix("?") ? TemplateBrowse(search: String(name.dropFirst())) : TemplateBrowse(category: name.isEmpty ? nil : name)
         // As if chosen from the menu of the app's icon.
         case "quick":
             guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene, let i = UIApplication.shared.shortcutItems?.first(where: { $0.type == name }) else { return print("no quick action", name) }

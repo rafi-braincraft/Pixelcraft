@@ -36,7 +36,7 @@ nonisolated enum TextStyles {
         make("Sunset", "AvenirNext-Heavy", "FF7A45") { $0.gradient = blend("FFC24B", "FF3D77") },
         make("Ocean", "AvenirNext-Heavy", "2A7BE4") { $0.gradient = blend("43E0E8", "2A49E4") },
         make("Gold", "Didot-Bold", "C99A2E") { $0.gradient = blend("FBE7A1", "B47A17") },
-        make("Chrome", "Futura-Bold", "9AA3AE") { $0.gradient = GradientFill(colors: [c("FFFFFF"), c("8A94A3"), c("E9EDF2"), c("6C7684")]) },
+        make("Chrome", "Futura-Bold", "9AA3AE") { $0.gradient = GradientFill(colors: [c("EEF1F5"), c("8A94A3"), c("C6CED9"), c("6C7684")]) },
         make("Comic", "ChalkboardSE-Bold", "FFE14A") { $0.strokeColor = .black; $0.strokeWidth = 0.1; $0.allCaps = true },
         make("Sticker", "AvenirNext-Heavy", "FF4B3E") { $0.strokeColor = .white; $0.strokeWidth = 0.16 },
         make("Label", "AvenirNext-Bold", "FFFFFF") { $0.background = c("111111") },
@@ -61,7 +61,9 @@ nonisolated enum TextStyles {
     ]
 
     /// Fonts that suit designs, first in the font list.
-    static let fonts: [String] = ["HelveticaNeue-Bold", "AvenirNext-Heavy", "AvenirNext-DemiBold", "AvenirNext-Regular", "Futura-CondensedExtraBold", "Futura-Bold", "Futura-Medium", "Didot-Bold", "Didot", "Georgia-Bold",
+    static let fonts: [String] = ["HelveticaNeue-Bold", "Poppins-SemiBold", "Poppins-Black", "Poppins-Light", "BebasNeue-Regular", "Anton-Regular", "ArchivoBlack-Regular", "DMSerifDisplay-Regular", "DMSerifDisplay-Italic", "AbrilFatface-Regular", "YesevaOne-Regular", "Italiana-Regular",
+                                  "Lobster-Regular", "Pacifico-Regular", "GreatVibes-Regular", "Sacramento-Regular", "PermanentMarker-Regular", "Shrikhand-Regular", "Bangers-Regular", "LilitaOne-Regular", "Righteous-Regular", "AlfaSlabOne-Regular", "Bungee-Regular", "RubikMonoOne-Regular", "Limelight-Regular", "SpecialElite-Regular", "Audiowide-Regular", "Monoton-Regular", "VT323-Regular", "PressStart2P-Regular",
+                                  "AvenirNext-Heavy", "AvenirNext-DemiBold", "AvenirNext-Regular", "Futura-CondensedExtraBold", "Futura-Bold", "Futura-Medium", "Didot-Bold", "Didot", "Georgia-Bold",
                                   "Baskerville-Bold", "Baskerville-SemiBoldItalic", "Impact", "GillSans-Bold", "GillSans-Light", "Optima-ExtraBlack", "Rockwell-Bold", "AmericanTypewriter-Bold", "Copperplate-Bold", "Cochin-BoldItalic",
                                   "Palatino-Bold", "HoeflerText-BlackItalic", "BodoniSvtyTwoITCTT-Bold", "SnellRoundhand-Black", "Zapfino", "SavoyeLetPlain", "BradleyHandITCTT-Bold", "Noteworthy-Bold", "MarkerFelt-Wide",
                                   "ChalkboardSE-Bold", "Chalkduster", "PartyLetPlain", "Papyrus", "Menlo-Bold", "CourierNewPS-BoldMT", "DINCondensed-Bold", "DINAlternate-Bold", "TrebuchetMS-Bold", "Verdana-Bold", "ArialRoundedMTBold"]

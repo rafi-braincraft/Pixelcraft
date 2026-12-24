@@ -8,12 +8,16 @@ struct HomeScreen: View {
     @State private var category: String?
     @State private var choosing = false
 
-    private var templates: [Project] { (store.templates + TemplateLibrary.shared).filter { (category == nil || (category == "Favourites" ? settings.favouriteTemplates.contains($0.name) : $0.templateCategory == category)) && (search.isEmpty || "\($0.name) \($0.templateCategory ?? "")".localizedCaseInsensitiveContains(search)) } }
-    private var categories: [String] { (settings.favouriteTemplates.isEmpty && category != "Favourites" ? [] : ["Favourites"]) + (store.templates.isEmpty ? [] : ["My Templates"]) + TemplateLibrary.categories }
+    /// The user's own and one of every category, or what was searched for.
+    private var templates: [TemplateItem] {
+        if !search.isEmpty { return TemplateLibrary.items(in: nil, store, settings).filter { $0.matches(search) } }
+        return category == nil ? store.templates.prefix(6).map { TemplateItem($0) } + TemplateLibrary.picks : TemplateLibrary.items(in: category, store, settings)
+    }
     /// A tool that is used often but isn't pinned yet.
     private var suggestion: ToolID? { settings.toolUseCounts.filter { $0.value >= 4 && !settings.pinnedTools.contains($0.key) && !settings.dismissedPinSuggestions.contains($0.key) }.max { $0.value < $1.value }.flatMap { ToolID(rawValue: $0.key) } }
 
     var body: some View {
+        @Bindable var app = app
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
@@ -26,9 +30,12 @@ struct HomeScreen: View {
                     }
                     let shown = templates
                     if !shown.isEmpty {
-                        section("Templates") {
-                            if search.isEmpty { ChipRow(items: categories, title: { $0 }, selection: $category).padding(.horizontal, -16) }
-                            ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 12) { ForEach(shown) { t in TemplateTile(template: t) { app.openEditor(t.fresh()) } } }.padding(.horizontal) }.padding(.horizontal, -16).frame(height: 196)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button { app.browse = TemplateBrowse(category: search.isEmpty ? category : nil, search: search) } label: {
+                                HStack(alignment: .firstTextBaseline) { Text("Templates").font(.title3.weight(.bold)); Spacer(); Text(search.isEmpty ? "See all" : "See all \(shown.count)").font(.subheadline.weight(.medium)).foregroundStyle(Color.accentColor) }.contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityLabel("See all templates")
+                            if search.isEmpty { ChipRow(items: TemplateLibrary.shelves(store, settings), title: { $0 }, selection: $category).padding(.horizontal, -16) }
+                            TemplateStrip(items: shown).id(category ?? "picks").padding(.horizontal, -16)
                         }
                     }
                     ForEach(ToolCategory.allCases) { c in
@@ -41,6 +48,7 @@ struct HomeScreen: View {
             .navigationTitle("PixelCraft")
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tools and templates")
             .sheet(isPresented: $choosing) { PinSheet() }
+            .navigationDestination(item: $app.browse) { TemplatesScreen($0) }
         }
     }
 
@@ -110,28 +118,6 @@ struct ToolCard: View {
         }
         .buttonStyle(.plain)
         .contextMenu { Button { settings.togglePin(tool.rawValue) } label: { Label(pinned ? "Unpin" : "Pin to the top", systemImage: pinned ? "pin.slash" : "pin") } }
-    }
-}
-
-struct TemplateTile: View {
-    let template: Project
-    let act: () -> Void
-    @State private var image: UIImage?
-    var body: some View {
-        let box = fitted(CGSize(width: template.width / Double(template.pages), height: template.height), in: CGSize(width: 150, height: 160))
-        Button(action: act) {
-            VStack(spacing: 6) {
-                Color(.secondarySystemBackground).overlay(alignment: .leading) { if let image { Image(uiImage: image).resizable().scaledToFill().frame(width: box.width * Double(template.pages), height: box.height) } }
-                    .frame(width: box.width, height: box.height).clipped().clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).frame(height: 160)
-                HStack(spacing: 3) { if AppSettings.shared.favouriteTemplates.contains(template.name) { Image(systemName: "heart.fill").font(.system(size: 8)) }; Text(template.name).lineLimit(1) }.font(.caption).frame(width: box.width, alignment: .leading)
-            }
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            let liked = AppSettings.shared.favouriteTemplates.contains(template.name)
-            Button { AppSettings.shared.toggleFavourite(template: template.name) } label: { Label(liked ? "Not a favourite" : "Favourite", systemImage: liked ? "heart.slash" : "heart") }
-            if template.isTemplate, ProjectStore.shared.templates.contains(where: { $0.id == template.id }) { Button(role: .destructive) { ProjectStore.shared.deletePermanently([template.id]) } label: { Label("Delete template", systemImage: "trash") } } }
-        .task(id: template.id) { image = await TemplateLibrary.picture(template) }
     }
 }
 

@@ -28,6 +28,11 @@ nonisolated extension Layer {
     }
 }
 
+nonisolated extension Layer {
+    /// Shows a drawing that waits for the user's own photo.
+    var isSample: Bool { replaceable && TemplateArt.isArt(imageAsset) }
+}
+
 // MARK: - Built-in templates
 
 nonisolated enum TemplateLibrary {
@@ -52,8 +57,7 @@ nonisolated enum TemplateLibrary {
         if let data = img.cgImage.flatMap(ImageKit.pngData) { try? data.write(to: url) }
     }
 
-    static let categories = ["Product", "Sale", "Social", "Story", "Quote"]
-
+    /// The first ten templates, with grey places for photos. `Briefs.designs` holds all the others.
     static func builtIn() -> [Project] {
         ensurePlaceholder()
         return [cleanProduct(), marketplaceWhite(), saleBanner(), priceTag(), launch(), minimalStory(),
@@ -152,7 +156,7 @@ nonisolated enum TemplateLibrary {
 
     static func minimalStory() -> Project {
         var p = Project(name: "Minimal Story", width: 1080, height: 1920, background: .color(.white))
-        p.templateCategory = "Story"
+        p.templateCategory = "New Arrival"
         let circle = ShapeSpec(kind: .circle, fill: .color(RGBA(r: 0.93, g: 0.95, b: 0.99)))
         p.layers = [
             .shape(circle, center: CGPoint(x: 540, y: 860), size: CGSize(width: 900, height: 900)),
@@ -167,7 +171,7 @@ nonisolated enum TemplateLibrary {
 
     static func quote() -> Project {
         var p = Project(name: "Quote", width: 1080, height: 1080, background: .gradient(GradientFill.presets[7]))
-        p.templateCategory = "Quote"
+        p.templateCategory = "Quotes"
         p.layers = [
             .text(t("“", size: 260, color: RGBA(r: 1, g: 1, b: 1, a: 0.8), font: "Georgia-Bold"), center: CGPoint(x: 540, y: 250)),
             .text(t("Make it simple,\nbut significant.", size: 84, color: RGBA(r: 0.15, g: 0.15, b: 0.25), font: "Georgia-Italic"),
@@ -180,7 +184,7 @@ nonisolated enum TemplateLibrary {
 
     static func thumbnail() -> Project {
         var p = Project(name: "Video Thumbnail", width: 1280, height: 720, background: .color(RGBA(r: 1, g: 0.85, b: 0.25)))
-        p.templateCategory = "Social"
+        p.templateCategory = "Thumbnails"
         var title = t("5 TIPS\nYOU NEED", size: 120, color: .black, font: "Futura-CondensedExtraBold")
         title.strokeColor = .white
         title.strokeWidth = 0.1
@@ -197,7 +201,7 @@ nonisolated enum TemplateLibrary {
 
     static func carousel() -> Project {
         var p = Project(name: "3-Slide Carousel", width: 3240, height: 1350, background: .gradient(GradientFill.presets[0]))
-        p.templateCategory = "Social"
+        p.templateCategory = "Carousel"
         p.pages = 3
         p.layers = [
             .text(t("Swipe\nto see more →", size: 120, color: .white, font: "AvenirNext-Heavy"), center: CGPoint(x: 540, y: 675)),

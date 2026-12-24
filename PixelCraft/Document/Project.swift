@@ -227,12 +227,28 @@ nonisolated struct TextSpec: Codable, Hashable, Sendable {
 }
 
 nonisolated struct ShapeSpec: Codable, Hashable, Sendable {
-    enum Kind: String, Codable, CaseIterable, Sendable { case rectangle = "Square", circle = "Circle", blob = "Blob", star = "Star", heart = "Heart" }
+    enum Kind: String, Codable, CaseIterable, Sendable {
+        case rectangle = "Square", circle = "Circle", blob = "Blob", star = "Star", heart = "Heart"
+        case arch = "Arch", half = "Half Circle", ring = "Ring", triangle = "Triangle", diamond = "Diamond", hexagon = "Hexagon", burst = "Badge", sparkle = "Sparkle", flower = "Flower", leaf = "Leaf", moon = "Moon", bolt = "Bolt", plus = "Plus", arrow = "Arrow"
+        case bubble = "Speech Bubble", ticket = "Ticket", ribbon = "Ribbon", brush = "Brush", squiggle = "Squiggle", wave = "Wave", rays = "Rays", stripes = "Stripes", dots = "Dots", checks = "Checks", confetti = "Confetti"
+
+        /// Whether the number of points changes anything.
+        var countsPoints: Bool { [.blob, .burst, .flower, .squiggle, .wave, .rays, .stripes, .dots, .checks, .confetti].contains(self) }
+        /// Whether `randomness` changes anything: the wobble of a blob, the width of a ring, the depth of a badge.
+        var hasAmount: Bool { [.blob, .ring, .burst, .wave, .dots].contains(self) }
+        /// Shapes a photo can be cut to.
+        static let frames: [Kind] = [.circle, .arch, .blob, .heart, .star, .hexagon, .diamond, .flower, .burst, .half, .ticket, .bubble, .leaf]
+    }
     var kind: Kind = .rectangle
     var fill: Fill = .color(RGBA(r: 0.93, g: 0.93, b: 0.95))
+    /// Corners, petals, rays or how many times a pattern repeats.
     var points = 7
+    /// See `Kind.hasAmount`.
     var randomness = 0.35
     var seed = 1
+
+    /// A shape as it starts out, and as photos are cut to it.
+    static func plain(_ kind: Kind) -> ShapeSpec { kind == .blob ? ShapeSpec(kind: .blob, points: 6, randomness: 0.7, seed: 5) : ShapeSpec(kind: kind) }
 }
 
 nonisolated enum ImageFit: String, Codable, Sendable { case fit, fill }
@@ -281,6 +297,8 @@ nonisolated struct Layer: Codable, Hashable, Identifiable, Sendable {
     var crop: CGRect?
     /// Fraction of the short side, 0...0.5.
     var cornerRadius = 0.0
+    /// Cuts a picture to a shape.
+    var frameShape: ShapeSpec.Kind?
     var adjust = Adjustments()
     var filter = FilterKind.none
     var filterIntensity = 1.0

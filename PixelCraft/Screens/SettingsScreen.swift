@@ -34,12 +34,23 @@ struct SettingsScreen: View {
                     NavigationLink { TrashScreen() } label: { LabeledContent("Recently deleted") { Text("\(store.trashedProjects.count)") } }
                 } header: { Text("Storage") } footer: { Text("Freeing space removes temporary files and pictures no design uses. Your designs stay.") }
                 Section("Privacy") { Text("PixelCraft has no accounts, ads or tracking. Designs stay on this device. Your API key is kept in the Keychain.").font(.footnote).foregroundStyle(.secondary) }
+                Section { NavigationLink("Font licences") { FontLicences() } }
             }
             .navigationTitle("Settings").scrollDismissesKeyboard(.interactively)
             .task { measure() }
         }
     }
     private func measure() { Task { used = store.storageUsed() } }
+}
+
+/// The licences of the fonts that come with the app, which have to be shipped along.
+private struct FontLicences: View {
+    @State private var parts: [String] = []
+    var body: some View {
+        ScrollView { LazyVStack(alignment: .leading, spacing: 10) { ForEach(parts.indices, id: \.self) { Text(parts[$0]).font(.caption2.monospaced()).frame(maxWidth: .infinity, alignment: .leading) } }.padding() }
+            .navigationTitle("Font licences").navigationBarTitleDisplayMode(.inline)
+            .task { if let u = Bundle.main.url(forResource: "FontLicenses", withExtension: "txt") { parts = await backgroundValue { ((try? String(contentsOf: u, encoding: .utf8)) ?? "").components(separatedBy: "\n\n").filter { !$0.isEmpty } } } }
+    }
 }
 
 /// The icon on the Home Screen.
